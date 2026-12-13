@@ -14,8 +14,10 @@ const List<String> csvCandidates = [
   'boundless_full_pokedex_evo.csv',
 ];
 const int bb2UdpPort = 38422;
-const List<int> scanPorts = [8000, 8080, 8888, 8500];
-const String userAgent = 'BB2FlutterClient/1.0';
+// Python版に合わせてポートを広げる
+const List<int> priorityPorts = [8000, 8080, 8888, 8500, 8001, 8002, 8081, 8880, 9000];
+const List<int> extraPorts = [8010, 8020, 8030, 8040, 8050, 8060, 8070, 8090, 8100, 8200, 8300, 8400, 8600, 8700, 8800, 8900];
+const String userAgent = 'BB2FlutterClient/1.1';
 const String configKey = 'bb2_server_url';
 
 class Bb2Service {
@@ -60,10 +62,13 @@ class Bb2Service {
     ).timeout(const Duration(seconds: 3));
   }
 
-  String checkUrl(String base) => '${base.replaceAll(RegExp(r'/$'), '')}/${Uri.encodeComponent(checkName)}';
+  String checkUrl(String base) =>
+      '${base.replaceAll(RegExp(r'/$'), '')}/${Uri.encodeComponent(checkName)}';
 
-  Future<String?> probeBase(String base, {Duration timeout = const Duration(milliseconds: 600)}) async {
+  Future<String?> probeBase(String base, {Duration timeout = const Duration(milliseconds: 700)}) async {
     base = base.replaceAll(RegExp(r'/$'), '');
+
+    // 1. 専用discoverエンドポイント
     try {
       final r = await _get('$base/bb2_discover', timeout: timeout);
       if (r.statusCode == 200) {
@@ -74,6 +79,7 @@ class Bb2Service {
       }
     } catch (_) {}
 
+    // 2. 捕獲チェックJSON
     try {
       final r = await _get(checkUrl(base), timeout: timeout);
       if (r.statusCode == 200) {
@@ -82,6 +88,7 @@ class Bb2Service {
       }
     } catch (_) {}
 
+    // 3. CSV
     for (final name in csvCandidates) {
       try {
         final r = await _get('$base/$name', timeout: timeout);
@@ -92,47 +99,64 @@ class Bb2Service {
   }
 
   /// UDPビーコンをリッスンしてサーバーを探す
-  Future<List<String>> listenUdpBeacon({Duration timeout = const Duration(seconds: 3)}) async {
+  Future<List<String>> listenUdpBeacon({Duration timeout = const Duration(seconds: 4)}) async {
     final found = <String>[];
     RawDatagramSocket? sock;
     try {
-      sock = await RawDatagramSocket.bind(InternetAddress.anyIPv4, bb2UdpPort);
+      // ポートを明示的にバインド。失敗したら別の方法を試す
+      try {
+        sock = await RawDatagramSocket.bind(InternetAddress.anyIPv4, bb2UdpPort,
+            reuseAddress: true);
+      } catch (_) {
+        // バインド失敗時は諦めて空を返す（LANスキャンに任せる）
+        return found;
+      }
       sock.broadcastEnabled = true;
+      sock.readEventsEnabled = true;
 
       final completer = Completer<List<String>>();
       late StreamSubscription sub;
       final timer = Timer(timeout, () {
-        if (!completer.isCompleted) completer.complete(found);
+        if (!completer.isCompleted) completer.complete(List.from(found));
       });
 
-      sub = sock.listen((event) {
+      sub = sock.listen((event) async {
         if (event != RawSocketEvent.read) return;
         final dg = sock!.receive();
         if (dg == null) return;
         final data = dg.data;
         if (data.length < 8) return;
+
+        // マジック "BB2DISC1"
         final magic = String.fromCharCodes(data.sublist(0, 8));
         if (magic != 'BB2DISC1') return;
+
         try {
           final j = jsonDecode(utf8.decode(data.sublist(8)));
           if (j is! Map || j['app'] != 'bb2') return;
+
           final bases = <String>[];
           if (j['bases'] is List) {
             for (final b in j['bases']) {
-              bases.add(b.toString().replaceAll(RegExp(r'/$'), ''));
+              final s = b.toString().replaceAll(RegExp(r'/$'), '');
+              if (s.isNotEmpty) bases.add(s);
             }
           }
           final port = j['port'];
           if (port != null) {
             bases.insert(0, 'http://${dg.address.address}:$port');
           }
+
           for (final b in bases) {
-            if (b.isEmpty || found.contains(b)) continue;
-            // 非同期でprobeは呼び出し側で
-            found.add(b);
-          }
-          if (found.isNotEmpty && !completer.isCompleted) {
-            completer.complete(found);
+            if (found.contains(b)) continue;
+            // 軽くprobeして本当に生きているか確認
+            final ok = await probeBase(b, timeout: const Duration(milliseconds: 800));
+            if (ok != null && !found.contains(ok)) {
+              found.add(ok);
+              if (!completer.isCompleted) {
+                completer.complete(List.from(found));
+              }
+            }
           }
         } catch (_) {}
       });
@@ -157,7 +181,10 @@ class Bb2Service {
       );
       for (final iface in interfaces) {
         for (final addr in iface.addresses) {
-          if (!addr.isLoopback && addr.address.startsWith('192.168.')) {
+          if (!addr.isLoopback &&
+              (addr.address.startsWith('192.168.') ||
+                  addr.address.startsWith('10.') ||
+                  addr.address.startsWith('172.'))) {
             return addr.address;
           }
         }
@@ -171,49 +198,61 @@ class Bb2Service {
     return '127.0.0.1';
   }
 
-  /// LANスキャン（簡易版）
+  /// LANスキャン（Python版に近い範囲）
   Future<List<String>> discoverServers({void Function(int done, int total)? onProgress}) async {
     final found = <String>[];
     final ip = await localIp();
     final parts = ip.split('.');
     final base3 = parts.length == 4 ? '${parts[0]}.${parts[1]}.${parts[2]}' : '192.168.1';
-    final me = parts.length == 4 ? int.tryParse(parts[3]) ?? 1 : 1;
+    final me = parts.length == 4 ? (int.tryParse(parts[3]) ?? 1) : 1;
 
     final hosts = <String>{ip, '127.0.0.1'};
-    for (var i = (me - 20).clamp(1, 254); i <= (me + 20).clamp(1, 254); i++) {
+    // Python版に合わせて前後30台程度
+    final start = (me - 30).clamp(1, 254);
+    final end = (me + 30).clamp(1, 254);
+    for (var i = start; i <= end; i++) {
       hosts.add('$base3.$i');
     }
 
+    // 優先候補（自分とlocalhostの主要ポート）
     final candidates = <String>[];
     for (final h in [ip, '127.0.0.1']) {
-      for (final p in scanPorts) {
+      for (final p in priorityPorts) {
         candidates.add('http://$h:$p');
       }
     }
+    // 周辺ホスト + 主要ポート
     for (final h in hosts) {
       if (h == ip || h == '127.0.0.1') continue;
-      for (final p in scanPorts) {
+      for (final p in priorityPorts) {
         candidates.add('http://$h:$p');
       }
+    }
+    // 追加ポート（自分だけ）
+    for (final p in extraPorts) {
+      candidates.add('http://$ip:$p');
     }
 
     final total = candidates.length;
     var done = 0;
 
-    // 並列数を抑えて順番に少しずつ
-    const batch = 12;
-    for (var i = 0; i < candidates.length; i += batch) {
+    const batchSize = 16;
+    for (var i = 0; i < candidates.length; i += batchSize) {
       if (found.isNotEmpty) break;
-      final chunk = candidates.sublist(i, (i + batch).clamp(0, candidates.length));
-      final futures = chunk.map((url) async {
-        final ok = await probeBase(url, timeout: const Duration(milliseconds: 350));
+      final endIdx = (i + batchSize).clamp(0, candidates.length);
+      final chunk = candidates.sublist(i, endIdx);
+
+      final results = await Future.wait(chunk.map((url) async {
+        final ok = await probeBase(url, timeout: const Duration(milliseconds: 400));
         done++;
         onProgress?.call(done, total);
         return ok;
-      });
-      final results = await Future.wait(futures);
+      }));
+
       for (final r in results) {
-        if (r != null && !found.contains(r)) found.add(r);
+        if (r != null && !found.contains(r)) {
+          found.add(r);
+        }
       }
     }
     onProgress?.call(total, total);
@@ -257,7 +296,6 @@ class Bb2Service {
     if (raw == null) throw Exception('出現CSVが見つかりません');
 
     final text = utf8.decode(raw, allowMalformed: true);
-    // 簡易CSVパース（DictReader相当）
     final lines = const LineSplitter().convert(text);
     if (lines.isEmpty) return [];
 
@@ -300,10 +338,13 @@ class Bb2Service {
         routes.add(current);
       }
 
-      var mobj = current.methods.cast<Method?>().firstWhere(
-            (m) => m!.name == method,
-            orElse: () => null,
-          );
+      Method? mobj;
+      for (final m in current.methods) {
+        if (m.name == method) {
+          mobj = m;
+          break;
+        }
+      }
       if (mobj == null) {
         mobj = Method(name: method);
         current.methods.add(mobj);
@@ -350,7 +391,9 @@ class Bb2Service {
       final ok = await probeBase(baseUrl, timeout: const Duration(seconds: 2));
       if (ok == null) {
         // それでもCSVやcheckが取れるか試す
-        await loadCatch(baseUrl);
+        try {
+          await loadCatch(baseUrl);
+        } catch (_) {}
       }
       final routes = await loadCsvRoutes(baseUrl);
       Set<String> caughtSet = {};

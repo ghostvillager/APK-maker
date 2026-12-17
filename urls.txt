@@ -1,4 +1,15 @@
-# 1行に1つのツイートURL（または status ID）
-# 例:
-# https://x.com/NASA/status/20
-# https://twitter.com/jack/status/20
+# urls.txt — GUI自動更新
+# folder: 名前 の下のURLがそのフォルダ
+
+# folder: 冬コミ
+https://x.com/whitecrossload/status/2125870173441946086
+https://x.com/Onimushi/status/2118641539769676250
+
+# folder: 東京店
+https://x.com/muni_gurume/status/1565278541595480064
+https://x.com/muni_gurume/status/1497862066421522432
+https://x.com/muni_gurume/status/1090231841619992578
+https://x.com/muni_gurume/status/1043407216626126849
+https://x.com/muni_gurume/status/2009983544781840663
+https://x.com/shinamon_ikema/status/2114929685813686313
+https://x.com/muni_gurume/status/1030031309823827968

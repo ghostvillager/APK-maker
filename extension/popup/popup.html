@@ -1,0 +1,58 @@
+<!DOCTYPE html>
+<html lang="ja">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1" />
+  <title>Tweet Archive Folders</title>
+  <link rel="stylesheet" href="popup.css" />
+</head>
+<body>
+  <header>
+    <h1>Tweet Archive</h1>
+    <div class="muted" id="extId">拡張ID: …</div>
+  </header>
+
+  <section>
+    <label>フォルダ</label>
+    <div class="row">
+      <select id="folderSelect"></select>
+      <input id="newFolder" type="text" placeholder="新フォルダ名" />
+      <button type="button" id="addFolderBtn">追加</button>
+    </div>
+  </section>
+
+  <section>
+    <label>URLを追加（このページのツイート可）</label>
+    <div class="row">
+      <input id="urlInput" type="text" placeholder="https://x.com/.../status/..." />
+      <button type="button" id="addUrlBtn">追加</button>
+      <button type="button" id="useTabBtn">今のタブ</button>
+    </div>
+  </section>
+
+  <section>
+    <label>一覧 <span class="muted" id="count"></span></label>
+    <div id="list" class="list"></div>
+  </section>
+
+  <section>
+    <label>共有（遠隔・アプリ連携）</label>
+    <input id="shareUrl" type="text" placeholder="catalog.json のURL（Pages等）" />
+    <div class="row">
+      <button type="button" id="pullBtn">共有から読込</button>
+      <button type="button" id="exportUrlsBtn">urls.txt保存</button>
+      <button type="button" id="exportCatBtn">catalog保存</button>
+    </div>
+    <input id="writeUrl" type="text" placeholder="書込用API（任意・後で設定）" />
+    <button type="button" id="pushBtn" class="block">共有へ送信（APIがある場合）</button>
+  </section>
+
+  <section class="hint">
+    PC側: 保存した urls.txt を APK-maker に置き<br/>
+    <code>python make_urls_txt.py --from-catalog catalog.json</code><br/>
+    <code>python tweet_archive.py</code>
+  </section>
+
+  <script src="popup.js"></script>
+</body>
+</html>

@@ -384,6 +384,11 @@ class _HomeScreenState extends State<HomeScreen> {
       'other': [],
     };
     for (final r in _svc.routes) {
+      // 出現場所なしは場所一覧には出さない（検索専用）
+      final pname = r.nameJa.isNotEmpty ? r.nameJa : r.name;
+      if (pname == '（出現場所なし）' || (r.name.isEmpty && r.nameJa.isEmpty)) {
+        continue;
+      }
       final ph = r.phase;
       if (groups.containsKey(ph)) {
         groups[ph]!.add(r);
@@ -508,9 +513,34 @@ class _HomeScreenState extends State<HomeScreen> {
   }
 
   Widget _buildSearchResults() {
+    // 検索専用: 出現リストは本物のみ。進化先はここでだけ拾う
     final qNorm = normalizeForSearch(_searchQ);
     final hits = <Widget>[];
     var count = 0;
+
+    void addHit({
+      required String displayName,
+      required String place,
+      required String method,
+      required Pokemon p,
+      String? evoOverride,
+    }) {
+      final parts = <String>[];
+      if (p.odds.isNotEmpty) parts.add(p.odds);
+      if (p.levelText.isNotEmpty) parts.add('Lv${p.levelText}');
+      parts.add(place);
+      parts.add(method);
+      if (p.type.isNotEmpty) parts.add(p.type);
+
+      hits.add(PokemonTile(
+        name: displayName,
+        subtitle: parts.join(' · '),
+        evo: evoOverride ?? p.evo,
+        checked: _svc.caught.contains(displayName),
+        onToggle: (v) => _toggleCaught(displayName, v),
+      ));
+      count++;
+    }
 
     for (final r in _svc.routes) {
       final place = r.nameJa.isNotEmpty ? r.nameJa : r.name;
@@ -519,29 +549,38 @@ class _HomeScreenState extends State<HomeScreen> {
         for (final p in m.pokemon) {
           final ja = p.ja;
           final en = p.en;
-          if (!isMatch(qNorm, [ja, en, place, method, m.name])) continue;
-          if (_hideCaught && _svc.caught.contains(ja)) continue;
+          if (ja.isEmpty && en.isEmpty) continue;
 
-          final parts = <String>[];
-          if (p.odds.isNotEmpty) parts.add(p.odds);
-          if (p.levelText.isNotEmpty) parts.add('Lv${p.levelText}');
-          parts.add(place);
-          parts.add(method);
-          if (p.type.isNotEmpty) parts.add(p.type);
+          final nameHit = isMatch(qNorm, [ja, en]) || isMatch(_searchQ, [ja, en]);
+          final placeHit = isMatch(qNorm, [place, method, m.name]) ||
+              isMatch(_searchQ, [place, method, m.name]);
 
-          hits.add(PokemonTile(
-            name: ja.isNotEmpty ? ja : en,
-            subtitle: parts.join(' · '),
-            evo: p.evo,
-            checked: _svc.caught.contains(ja),
-            onToggle: (v) => _toggleCaught(ja, v),
-          ));
-          count++;
-          if (count >= 400) break;
+          if (nameHit || placeHit) {
+            // 本物の出現エントリ
+            final displayName = ja.isNotEmpty ? ja : en;
+            addHit(displayName: displayName, place: place, method: method, p: p);
+          } else {
+            // 進化先だけがヒットした場合（出現リストには入れない・検索時のみ）
+            for (final tgt in Bb2Service.evoTargets(p.evo)) {
+              if (isMatch(qNorm, [tgt]) || isMatch(_searchQ, [tgt])) {
+                final parent = ja.isNotEmpty ? ja : en;
+                addHit(
+                  displayName: tgt,
+                  place: place,
+                  method: method,
+                  p: p,
+                  evoOverride: '←$parent から進化',
+                );
+                break;
+              }
+            }
+          }
+
+          if (count >= 800) break;
         }
-        if (count >= 400) break;
+        if (count >= 800) break;
       }
-      if (count >= 400) break;
+      if (count >= 800) break;
     }
 
     if (hits.isEmpty) {

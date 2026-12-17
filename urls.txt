@@ -1,0 +1,4 @@
+# 1行に1つのツイートURL（または status ID）
+# 例:
+# https://x.com/NASA/status/20
+# https://twitter.com/jack/status/20

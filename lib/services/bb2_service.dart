@@ -326,15 +326,24 @@ class Bb2Service {
       if (ja.isEmpty && en.isEmpty) continue;
 
       var rname = cell(row, ['route', 'route_base', '出現場所']);
-      final rnameJa = cell(row, ['route_ja', '出現場所', 'route']);
-      if (rname.isEmpty && rnameJa.isEmpty) continue;
-      if (rname.isEmpty) rname = rnameJa;
+      var rnameJa = cell(row, ['route_ja', '出現場所', 'route']);
+      // PC版と同様: 出現場所が空でも捨てない（検索対象に残す）
+      if (rname.isEmpty && rnameJa.isEmpty) {
+        rnameJa = '（出現場所なし）';
+        rname = '';
+      } else if (rname.isEmpty) {
+        rname = rnameJa;
+      }
 
       final phase = cell(row, ['phase']);
       final method = cell(row, ['method', '方法']).isEmpty ? 'その他' : cell(row, ['method', '方法']);
 
       if (current == null || current.name != rname || current.phase != phase) {
-        current = Place(name: rname, nameJa: rnameJa.isEmpty ? rname : rnameJa, phase: phase);
+        current = Place(
+          name: rname,
+          nameJa: rnameJa.isEmpty ? (rname.isEmpty ? '（出現場所なし）' : rname) : rnameJa,
+          phase: phase,
+        );
         routes.add(current);
       }
 
@@ -353,6 +362,7 @@ class Bb2Service {
       final typ = cell(row, ['type', 'タイプ', 'type1']);
       final typ2 = cell(row, ['type2', 'タイプ2']);
       final typeStr = [typ, typ2].where((x) => x.isNotEmpty).join('/');
+      final evo = cell(row, ['evo']);
 
       mobj.pokemon.add(Pokemon(
         ja: ja,
@@ -360,11 +370,31 @@ class Bb2Service {
         odds: cell(row, ['odds']),
         lvMin: cell(row, ['level_min', 'Lv最小']),
         lvMax: cell(row, ['level_max', 'Lv最大']),
-        evo: cell(row, ['evo']),
+        evo: evo,
         type: typeStr,
       ));
     }
     return routes;
+  }
+
+  /// evo 文字列から進化先名を抜き出す（検索専用・出現リストには入れない）
+  static List<String> evoTargets(String evoStr) {
+    if (evoStr.isEmpty || !evoStr.contains('→')) return [];
+    final names = <String>[];
+    for (final part in evoStr.split(RegExp(r'[/／]'))) {
+      if (!part.contains('→')) continue;
+      var right = part.split('→').last.trim();
+      right = right.replaceAll(RegExp(r'[（(].*?[）)]'), '').trim();
+      right = right.replaceAll(RegExp(r'\s+'), '');
+      if (right.isNotEmpty &&
+          right != '？？？' &&
+          right != '???' &&
+          right != '？？' &&
+          right != '??') {
+        names.add(right);
+      }
+    }
+    return names;
   }
 
   List<String> _parseCsvLine(String line) {

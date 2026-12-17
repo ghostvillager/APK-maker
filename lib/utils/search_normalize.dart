@@ -168,12 +168,33 @@ String normalizeForSearch(String s) {
 
 bool isMatch(String queryNorm, List<String> names) {
   if (queryNorm.isEmpty) return false;
+  // クエリ側も念のため再正規化（呼び出し側で済ませているが安全のため）
+  final q = normalizeForSearch(queryNorm);
+  if (q.isEmpty) return false;
+
   for (final name in names) {
     if (name.isEmpty) continue;
+
+    // 1) 正規化後の部分一致（ひらがな/カタカナ/ローマ字対応）
     final n = normalizeForSearch(name);
-    if (n.contains(queryNorm) || queryNorm.contains(n)) return true;
-    final en = name.toLowerCase().replaceAll(RegExp(r"[\s\-_'.]+"), '');
-    if (en.contains(queryNorm) || queryNorm.contains(en)) return true;
+    if (n.isNotEmpty && (n.contains(q) || q.contains(n))) return true;
+
+    // 2) 英名など簡易正規化
+    final simple = name.toLowerCase().replaceAll(RegExp(r"[\s\-_'.]+"), '');
+    if (simple.contains(q) || q.contains(simple)) return true;
+
+    // 3) 生文字列の部分一致（全角スペース等を除去）
+    final raw = name.replaceAll(RegExp(r'[\s　]+'), '');
+    final qRaw = queryNorm.replaceAll(RegExp(r'[\s　]+'), '');
+    if (raw.contains(qRaw) || qRaw.contains(raw)) return true;
+
+    // 4) ひらがな→カタカナだけした生比較（normalizeの副作用を避ける）
+    final kataName = hiraToKata(name).replaceAll(RegExp(r'[\s　\-_]+'), '');
+    final kataQ = hiraToKata(queryNorm).replaceAll(RegExp(r'[\s　\-_]+'), '');
+    if (kataName.isNotEmpty && kataQ.isNotEmpty &&
+        (kataName.contains(kataQ) || kataQ.contains(kataName))) {
+      return true;
+    }
   }
   return false;
 }
